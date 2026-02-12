@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>視覺注視訓練 - 毛毛蟲變身</title>
+    <style>
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: #000; overflow: hidden; touch-action: none;
+            font-family: sans-serif;
+        }
+
+        /* 啟動層 */
+        #start-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); z-index: 999;
+            display: flex; flex-direction: column; justify-content: center; align-items: center; color: white;
+        }
+        #start-btn {
+            padding: 25px 50px; font-size: 32px; cursor: pointer;
+            background: #28a745; color: white; border: none; border-radius: 20px;
+        }
+
+        /* 目標物 */
+        #target-container {
+            position: absolute; z-index: 10;
+            display: flex; flex-direction: column; align-items: center;
+            cursor: pointer;
+        }
+        #target-img {
+            background-size: contain; background-repeat: no-repeat; background-position: center;
+            /* 增大感應區 */
+            width: 100%; height: 100%;
+        }
+
+        /* 注視進度條 */
+        #dwell-bar-container {
+            width: 80%; height: 12px; background: rgba(255,255,255,0.3);
+            border-radius: 6px; margin-top: 5px; overflow: hidden;
+            display: none; /* 平時隱藏 */
+        }
+        #dwell-bar-fill {
+            width: 0%; height: 100%; background: #FFFF00;
+            transition: width 0.1s linear;
+        }
+
+        /* UI 元件 */
+        #settings-btn {
+            position: absolute; top: 15px; left: 15px; z-index: 100;
+            background: rgba(255,255,255,0.3); color: white; border: 1px solid #fff;
+            padding: 12px 20px; border-radius: 10px; font-size: 20px;
+        }
+        #settings-panel {
+            position: absolute; top: 0; left: 0; width: 320px; height: 100%;
+            background: #222; color: white; padding: 30px 20px; z-index: 101; display: none;
+            box-shadow: 10px 0 20px rgba(0,0,0,0.5);
+        }
+        .setting-item { margin-bottom: 30px; }
+        label { display: block; margin-bottom: 12px; font-size: 20px; color: #00FFCC; }
+        select, input { width: 100%; padding: 12px; font-size: 18px; }
+
+        #counter {
+            position: absolute; top: 15px; right: 25px;
+            color: #FFFF00; font-size: 30px; font-weight: bold; pointer-events: none;
+        }
+        #fw-canvas { position: absolute; top:0; left:0; pointer-events: none; z-index: 90; }
+    </style>
+</head>
+<body>
+
+    <div id="start-overlay">
+        <h1 style="margin-bottom:30px;">視覺追蹤教材</h1>
+        <button id="start-btn">點擊開始 (啟動音效)</button>
+    </div>
+
+    <button id="settings-btn">⚙️ 教學設定</button>
+    <div id="counter">完成: 0 / 5</div>
+
+    <div id="settings-panel">
+        <h2>教學調整</h2>
+        
+        <div class="setting-item">
+            <label>圖片大小</label>
+            <input type="range" id="size-slider" min="150" max="500" value="250">
+        </div>
+
+        <div class="setting-item">
+            <label>🐢 移動速度</label>
+            <select id="speed-select">
+                <option value="45">極慢 (45秒)</option>
+                <option value="30">超慢 (30秒)</option>
+                <option value="15" selected>慢速 (15秒)</option>
+            </select>
+        </div>
+
+        <div class="setting-item">
+            <label>⌛ 注視變身時間</label>
+            <select id="dwell-select">
+                <option value="0">即時變身 (0秒)</option>
+                <option value="0.5">0.5 秒</option>
+                <option value="1" selected>1 秒</option>
+                <option value="2">2 秒</option>
+                <option value="3">3 秒</option>
+            </select>
+        </div>
+
+        <div class="setting-item">
+            <label>移動路線</label>
+            <label style="font-size:16px; color:#fff;"><input type="checkbox" class="path-opt" value="h" checked> 橫向</label>
+            <label style="font-size:16px; color:#fff;"><input type="checkbox" class="path-opt" value="v" checked> 縱向</label>
+            <label style="font-size:16px; color:#fff;"><input type="checkbox" class="path-opt" value="d" checked> 斜向</label>
+        </div>
+
+        <button id="close-settings" style="width:100%; padding:20px; background:#28a745; color:white; border:none; border-radius:15px; font-size:20px;">完成設定</button>
+    </div>
+
+    <div id="target-container">
+        <div id="target-img"></div>
+        <div id="dwell-bar-container">
+            <div id="dwell-bar-fill"></div>
+        </div>
+    </div>
+
+    <canvas id="fw-canvas"></canvas>
+
+    <audio id="snd-magic" src="magic.mp3" preload="auto"></audio>
+    <audio id="snd-handsup" src="handsup.mp3" preload="auto"></audio>
+
+    <script>
+        const container = document.getElementById('target-container');
+        const img = document.getElementById('target-img');
+        const dwellContainer = document.getElementById('dwell-bar-container');
+        const dwellFill = document.getElementById('dwell-bar-fill');
+        const sndMagic = document.getElementById('snd-magic');
+        const sndHandsup = document.getElementById('snd-handsup');
+
+        let score = 0;
+        let isTransforming = false;
+        let config = { size: 250, speed: 15, dwell: 1.0, paths: ['h', 'v', 'd'] };
+        
+        let dwellStartTime = 0;
+        let dwellInterval = null;
+
+        // 啟動
+        document.getElementById('start-btn').onclick = () => {
+            document.getElementById('start-overlay').style.display = 'none';
+            sndMagic.play().then(() => { sndMagic.pause(); sndMagic.currentTime = 0; });
+            resetTarget();
+        };
+
+        function resetTarget() {
+            if (isTransforming) return;
+            
+            isTransforming = false;
+            img.style.backgroundImage = "url('momo.png')";
+            container.style.width = config.size + 'px';
+            container.style.height = config.size + 'px';
+            container.style.transform = 'scale(1)';
+            container.style.transition = 'none';
+            dwellContainer.style.display = 'none';
+            dwellFill.style.width = '0%';
+
+            const vw = window.innerWidth - config.size;
+            const vh = window.innerHeight - config.size;
+            const mode = config.paths[Math.floor(Math.random() * config.paths.length)];
+            
+            let sx, sy, ex, ey;
+            if(mode === 'h') { sy = ey = Math.random() * vh; sx = -config.size; ex = window.innerWidth; }
+            else if(mode === 'v') { sx = ex = Math.random() * vw; sy = -config.size; ey = window.innerHeight; }
+            else { sx = 0; sy = 0; ex = vw; ey = vh; if(Math.random() > 0.5) { sx = vw; ex = 0; } }
+
+            container.style.left = sx + 'px';
+            container.style.top = sy + 'px';
+            
+            container.offsetHeight; // reflow
+            container.style.transition = `left ${config.speed}s linear, top ${config.speed}s linear`;
+            container.style.left = ex + 'px';
+            container.style.top = ey + 'px';
+        }
+
+        // --- 注視邏輯 ---
+        function startDwell() {
+            if (isTransforming || config.dwell === 0) {
+                if(config.dwell === 0) doTransform();
+                return;
+            }
+            
+            dwellContainer.style.display = 'block';
+            let elapsed = 0;
+            const step = 100; // 每 100ms 檢查一次
+            
+            dwellInterval = setInterval(() => {
+                elapsed += step;
+                let percent = (elapsed / (config.dwell * 1000)) * 100;
+                dwellFill.style.width = Math.min(percent, 100) + '%';
+                
+                if (elapsed >= config.dwell * 1000) {
+                    stopDwell();
+                    doTransform();
+                }
+            }, step);
+        }
+
+        function stopDwell() {
+            clearInterval(dwellInterval);
+            dwellFill.style.width = '0%';
+            if(!isTransforming) dwellContainer.style.display = 'none';
+        }
+
+        // 偵測滑鼠進入/觸碰開始
+        container.onpointerover = startDwell;
+        container.onpointerout = stopDwell;
+        container.onpointerdown = (e) => { e.preventDefault(); }; // 防止長按彈出選單
+
+        function doTransform() {
+            if (isTransforming) return;
+            isTransforming = true;
+
+            // 鎖定位置
+            const pos = window.getComputedStyle(container);
+            container.style.left = pos.left;
+            container.style.top = pos.top;
+            container.style.transition = 'none';
+            dwellContainer.style.display = 'none';
+
+            // 變身
+            img.style.backgroundImage = "url('butterfly.gif')";
+            container.style.transform = 'scale(1.5)';
+            sndMagic.play();
+
+            score++;
+            document.getElementById('counter').innerText = `完成: ${score} / 5`;
+
+            setTimeout(() => {
+                if (score >= 5) triggerCelebration();
+                else { isTransforming = false; resetTarget(); }
+            }, 2500);
+        }
+
+        container.ontransitionend = () => { if(!isTransforming) resetTarget(); };
+
+        // 設定面板
+        document.getElementById('settings-btn').onclick = () => document.getElementById('settings-panel').style.display = 'block';
+        document.getElementById('close-settings').onclick = () => {
+            config.size = parseInt(document.getElementById('size-slider').value);
+            config.speed = parseInt(document.getElementById('speed-select').value);
+            config.dwell = parseFloat(document.getElementById('dwell-select').value);
+            const opts = document.querySelectorAll('.path-opt:checked');
+            config.paths = Array.from(opts).map(o => o.value);
+            if(config.paths.length === 0) config.paths = ['h'];
+            document.getElementById('settings-panel').style.display = 'none';
+            score = 0; document.getElementById('counter').innerText = `完成: 0 / 5`;
+            resetTarget();
+        };
+
+        // 煙花系統
+        const canvas = document.getElementById('fw-canvas');
+        const ctx = canvas.getContext('2d');
+        function triggerCelebration() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            sndHandsup.play();
+            let particles = [];
+            for(let i=0; i<100; i++) {
+                particles.push({
+                    x: canvas.width/2, y: canvas.height/2,
+                    vx: (Math.random()-0.5)*15, vy: (Math.random()-0.5)*15,
+                    c: `hsl(${Math.random()*360},100%,50%)`
+                });
+            }
+            let timer = setInterval(() => {
+                ctx.fillStyle = 'rgba(0,0,0,0.1)';
+                ctx.fillRect(0,0,canvas.width,canvas.height);
+                particles.forEach(p => {
+                    p.x += p.vx; p.y += p.vy; p.vy += 0.1;
+                    ctx.fillStyle = p.c;
+                    ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill();
+                });
+            }, 30);
+            setTimeout(() => {
+                clearInterval(timer);
+                ctx.clearRect(0,0,canvas.width,canvas.height);
+                score = 0; document.getElementById('counter').innerText = `完成: 0 / 5`;
+                isTransforming = false;
+                resetTarget();
+            }, 8000);
+        }
+    </script>
+</body>
+</html>
